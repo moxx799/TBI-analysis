@@ -1,0 +1,13 @@
+function [mapped_links] = map_constraints(links)
+mapped_links=containers.Map;
+Z = cellfun(@(x)reshape(x,1,[],1),links,'un',0);
+out = cell2mat(Z);
+s=out(:,1);
+t=out(:,2);
+%get graph
+G=graph(s,t);
+unique_nodes=unique(out);
+for i=1:length(unique_nodes)
+    node=unique_nodes(i);
+end
+

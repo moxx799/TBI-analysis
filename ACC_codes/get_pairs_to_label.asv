@@ -1,0 +1,28 @@
+function [outputArg1,outputArg2] = get_pairs_to_label(selected_ids,preds,features,cs, Q)
+
+Qby2=floor(Q/2);
+P=5;
+
+ML_map=map_constraints(ML);
+CL_map=map_constraints(CL);
+
+for i=1:length(selected_ids)
+    id=selected_ids(i);
+    a=features(:,id);
+    nn=knnsearch(cs,cs(i,:),'K',P+1);
+    Pnn=nn(2:end);
+    ent_a=entropy(uint8(preds(Pnn)));
+    ml_a=0;
+    cl_a=0;
+    vl_ml_a=0;
+    vl_cl_a=0;
+    if isKey(ML_map,num2str(cluster_ids(j)))
+        ml_a=length(ML_map(num2str(cluster_ids(j))));
+    end
+    if isKey(CL_map,num2str(cluster_ids(j)))
+        cl_a=length(CL_map(num2str(cluster_ids(j))));
+    end
+end
+
+end
+

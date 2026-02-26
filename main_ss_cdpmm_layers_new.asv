@@ -1,0 +1,141 @@
+close all; clear;%clc
+addpath(genpath('../data'));
+%addpath(genpath('/net/hico/data/users/hao/My_Experiments/2016_Semisupervised_clustering'));
+addpath(genpath('DPMM_variational/vdpgm-bj'));
+addpath(genpath('misc/'));
+addpath(genpath('brain_criteria/'));
+addpath(genpath('npy-matlab/'));
+addpath(genpath('ACC_codes/'));
+%%
+rand('seed',0); randn('seed',0);
+
+centroids=readNPY('NeuN_centroids_ver1.npy')';
+features=readNPY('NeuN_features_ver1.npy')';
+
+data_brain.centroids=centroids;
+data_brain.features=features;
+
+fraction_train = 0.4;
+
+r = 2; % 
+
+% generate train and test data
+ data = randomsubsampling_brain(data_brain,fraction_train);
+
+trainX = data.features1; 
+testX = data.features2;
+trainX_c = data.centroids1;
+testX_c = data.centroids2;
+trainX_ind = data.ind1;
+testX_ind = data.ind2;
+
+Xall = [trainX, testX];
+call = [trainX_c, testX_c];
+Xall_ind = [trainX_ind,testX_ind];
+% must-link (between pixels)
+%symmetry constraint
+num_must_links=1000;
+
+%get must-link for criteria 1:everything close to each other and close cortical depth is a must-link
+ML1=must_link1(num_must_links,trainX,trainX_c);
+
+%get must-link for criteria 2:evertyhing symmertic and close cortical depth is a must-link
+ML2=must_link2(num_must_links,trainX,trainX_c); %%
+
+%ML1 and Ml2 
+subplot(1,2,1);
+display_ML(ML1,trainX_c);
+title('Must-link constraint type 1');
+subplot(1,2,2);
+display_ML(ML2,trainX_c);
+title('Must-link constraint type 2');
+
+%get combined ML
+ML=combine_ML(ML1,ML2);
+
+% Z = cellfun(@(x)reshape(x,1,[],1),ML,'un',0);
+% out = cell2mat(Z);
+% 
+% k=1;
+% for i=1:length(out)
+%     out_i=out(i,:);
+%     y_ind_1=find(ismember(out,out_i(1)));
+%     y_ind_2=find(ismember(out,out_i(2)));
+%     if length(y_ind_1)>1 || length(y_ind_2)>1
+%         y_ind_1, y_ind_2
+%     end
+%     ind=[unique(out(y_ind_1)),unique(out(y_ind_2))];%% MIGHT CAuse problems
+%     ML_final{k,1}=ind;
+%     k=k+1;
+% end
+
+trainSP_ind={};
+CL=cell(length(ML),1);
+% Normalization %think if needed for VPDMM
+% [Xall_n, ~] = normalizationfcn(Xall,Xall,2);
+% PCA
+% m = mean(Xall_n,2);
+% Xall_n = bsxfun(@minus,Xall_n,m);
+%     [T, Xall_r] = pca(Xall_n,r);
+% Xall_r = Xall;
+
+% Variational Inference
+% ML and CL constraints will be used in function mk_log_lambda()
+
+Xall_n_centered = (Xall - repmat(mean(Xall,2),1,size(Xall,2)));
+
+for iter=1:10
+
+    opts = mkopts_bjrnd(40);
+    opts = mkopts_bj_MLCL(40, Xall_ind,trainSP_ind,ML,CL);
+    opts.alpha = 10; % fixed during inference
+    % opts.B0 = 0.05 * eye(size(Xall_r,1));
+    %Xall_r_centered = (Xall_r - repmat(mean(Xall_r,2),1,size(Xall_r,2)));
+    %opts.B0 = 1*diag(diag(Xall_r_centered * Xall_r_centered')) / size(Xall_r,2);
+    
+    opts.B0 = 1*diag(diag(Xall_n_centered * Xall_n_centered')) / size(Xall,2);
+    opts.get_q_of_z = 1;
+    start_time = clock;
+    result = vdpgm_bj(Xall, opts);
+    run_time = etime(clock, start_time);
+    [~, cluster_labels] = max(result.q_of_z, [], 2);
+
+    %% CLUSTER CLEANING
+    %if low population for a cluster, discard it
+    probs_clean=cluster_cleaning(result,50);
+    [~, preds_clean] = max(probs_clean, [], 2);
+    %% GET HIGHEST BORDER SCORE POINTS from each CLUSTER
+    selected_ids = get_all_border_scores(preds_clean,probs_clean,result,Xall,ML,CL);
+
+    %% GET UNCERTAINTY SCORES FOR THE SELECTED IDS
+    scores=get_uncertainty_scores(selected_ids,preds_clean,call',ML,CL);
+
+    %% GET PAIRS TO BE LABELED
+    [pairs_X,pairs_Y] = pairs_to_label(scores,preds_clean,Xall,ML,CL,selected_ids,30);
+
+    %% GET LABELS AND UPDATE CONSTRAINTS
+    [ML_new,CL_new] = get_labels(call,pairs_X,pairs_Y);
+
+    %% UPDATE ML and CL
+    [ML,CL}=update(con
+     num_cluster(iter) = length(unique(preds_clean));
+    %     NMI(ii) = NormalizedMutualInfo(Yall, cluster_labels);
+    %     RI(ii) = RandIndex(Yall, cluster_labels);
+    % 
+    clf;
+    tsne_Xall=tsne(Xall');
+    scatter(tsne_Xall(:,1),tsne_Xall(:,2),[],preds_clean);
+    colormap(jet);
+    colorbar;
+    title(['Clusters: ', num2str(num_cluster(iter))]);
+
+    clf;
+    scatter(call(1,:),call(2,:),[],preds_clean);
+    colormap(jet);
+    colorbar;
+    title([num2str(num_cluster(iter)),'Clusters found']);
+
+    ML=[ML;ML_new'];
+    CL=[CL;CL_new'];
+    
+end

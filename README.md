@@ -1,2 +1,2 @@
-# TBI-analysis
-TBI analysis
+# IAC-DPMM
+Iterative Active Constrained DPMM

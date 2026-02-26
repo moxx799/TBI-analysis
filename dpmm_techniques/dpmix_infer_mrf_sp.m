@@ -1,0 +1,124 @@
+function [hist_assignments, sampled_mixtures] = dpmix_infer_mrf_sp(X, X_ind, options)
+
+
+
+[N, D] = size(X);
+num_iters = 100;
+
+% Default model options.
+isSamplingDPparameter = 0;
+prior_r = 1;
+prior_alpha = 1;
+
+if isfield( options, 'n_components' )
+    n_components = options.n_components;
+end
+if isfield( options, 'num_iters' )
+    num_iters = options.num_iters;
+end
+if isfield( options, 'prior_r' )
+    prior_r = options.prior_r;
+end
+if isfield( options, 'prior_alpha' )
+    prior_alpha = options.prior_alpha;
+end
+if isfield( options, 'isSamplingDPparameter' )
+    isSamplingDPparameter = options.isSamplingDPparameter ;
+end
+
+
+% Set priors for Gaussian-Wishart
+prior.r = prior_r;
+prior.nu = D;
+prior.S = options.prior_S;%0.05*eye(D);
+prior.m = zeros(1,D);% mean(X);%% 
+prior.Chol = cholcov(prior.S);
+% Dirichlet prior (for component weights)
+prior.alpha = prior_alpha;
+% Dirichlet parameter prior(beta prior paramters for alpha)
+prior.a = 1;
+prior.b = 1;
+
+
+if n_components == 0 %sequential initalization
+    n_components = 1;
+    assignments = zeros(N,1);
+    assignments(1,1) = 1;
+else
+    assignments = zeros(N,n_components);    
+    % initialize assigments with kmeans
+    cidx = kmeans(X,n_components,'emptyaction','singleton');
+    for z = 1:n_components
+        assignments(cidx==z,z) = 1;
+    end
+    % randome initialization
+%     class_id = ceil(n_components*rand(N,1));
+%     for t = 1:N
+%        assignments(t,class_id(t)) = 1; 
+%     end
+    
+end
+% assignments(1:length(train_labels),:) = zeros;
+% for c = unique(train_labels)'
+%     assignments(find(train_labels==c),c) = 1;
+% end
+
+
+% initialize posteriors
+post.ns = NaN(n_components,1);
+post.rs = NaN(n_components,1);
+post.nus = NaN(n_components,1);
+post.ms = NaN(n_components,D);
+post.Chols = NaN(D,D,n_components);
+post.alphas = NaN(n_components,1);
+
+global gammaterm_n;
+gammaterm_n = NaN(N,1);
+
+
+% Main inference loop
+for i = 1:num_iters
+    disp(['Iteration ' num2str(i) '/' num2str(num_iters) ':' ' num_cluster = ' num2str(size(assignments,2))])
+
+    % Calculate posteriors for Gaussian-Wishart hyper-parameters.
+    % (integrate out means and covariances of latent Gaussians, exactly).
+    for z = 1:n_components
+        post.ns(z) = sum(assignments(:,z),1);
+        post.alpha(z) = prior.alpha+post.ns(z);
+        post.rs(z) = prior.r+post.ns(z);
+        post.nus(z) = prior.nu+post.ns(z);
+        if post.ns(z) > 0
+            Xz = X(assignments(:,z)==1,:);
+            post.ms(z,:) = (prior.r*prior.m+sum(Xz,1))/(prior.r+post.ns(z));
+            S = prior.S+Xz'*Xz+prior.r*(prior.m'*prior.m)-post.rs(z)*(post.ms(z,:)'*post.ms(z,:));
+            post.Chols(:,:,z) = cholcov(S);
+        else
+            % Store covariances in Cholesky form.
+            post.ms(z,:) = prior.m;
+            post.Chols(:,:,z) = cholcov(prior.S);
+        end
+    end
+
+    % Sampling cluster assignments conditioned on x locations.
+    if(options.isMRF && i >= options.MRF_start)
+        [L,assignments,post] = gaussian_dpmixture_gibbsstep_mrf_sp(...
+            X,assignments,prior,post, X_ind,options.MRF_lambda);
+    else
+        [L,assignments,post] = gaussian_dpmixture_gibbsstep(X,assignments,prior,post);
+    end
+    
+    n_components = size(assignments,2);
+    hist_assignments{i} = assignments;
+    Ls(i) = L;
+    Ks(i) = n_components;
+    % save normal-Wishart posteriors and GPLVM parameters
+    sampled_mixtures(i) = post;   
+    
+    % update alpha
+    if isSamplingDPparameter == 1
+        prior.alpha = sampling_dphyperparameter(prior.alpha,N,n_components, prior.a,prior.b);
+    end 
+        
+end
+
+end

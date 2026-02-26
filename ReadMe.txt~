@@ -1,0 +1,11 @@
+
+Unsupervised Clustering via DPMM with Gibbs Sampling/Variational Inference:
+main_dpmm.m
+
+
+
+Semi-supervised Clustering via C-DPMM with Gibbs Sampling/Variational Inference:
+main_ss_cdpmm.m
+
+
+
